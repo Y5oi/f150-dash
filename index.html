@@ -195,6 +195,18 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--needle)}
       <div class="slot"><div class="gauge" id="g5"></div></div>
     </section>
 
+    <section class="page" data-name="Power">
+      <div class="slot"><div class="gauge" id="g7"></div></div>
+      <div class="slot"><div class="gauge" id="g8"></div></div>
+      <div class="slot"><div class="gauge" id="g9"></div></div>
+    </section>
+
+    <section class="page" data-name="Fuel &amp; timing">
+      <div class="slot"><div class="gauge" id="g10"></div></div>
+      <div class="slot"><div class="gauge" id="g11"></div></div>
+      <div class="slot"><div class="gauge" id="g12"></div></div>
+    </section>
+
     <section class="page" data-name="Angles">
       <div class="slot ang" id="pitchBox">
         <div class="lbl">Pitch · side view</div>
@@ -438,13 +450,22 @@ const GAUGES = [
   [3,'Pedal','%',0,100,70,90],
   [7,'Conv. slip','rpm',0,1000,500,800],
   [14,'Fuel','%',0,100,20,10],                // lower limits than warn = warns when LOW
+  // [row, label, unit, min, max, warn, bad, center, decimals]: with a center, warn/bad are distances from it either way.
+  [15,'Battery','volts',10,16,0.9,1.5,13.9,1],  // running: ~13.5–14.8 V is charging; 12.4 means the alternator isn't
+  [16,'Intake air','°C',0,80,55,65],            // hot intake air costs power and invites knock
+  [17,'Airflow','g/s',0,250,Infinity,Infinity],
+  [18,'Fuel trim B1','% long',-25,25,10,20,0],  // over ±10 % means the engine is correcting for something
+  [19,'Fuel trim B2','% long',-25,25,10,20,0],
+  [20,'Timing','° advance',-10,50,Infinity,Infinity],
 ];
 // Amber and red bands just outside the track, so the limits are visible before the needle gets there.
 const a = (v,min,max)=>135+270*frac(v,min,max);
-const zone = ([,,,min,max,warn,bad])=> bad < warn
+const zone = ([,,,min,max,warn,bad,c])=> !Number.isFinite(warn) ? '' : c!==undefined
+  ? [[c-bad,c-warn,'zw'],[min,c-bad,'zone'],[c+warn,c+bad,'zw'],[c+bad,max,'zone']].map(([x,y,k])=>`<path class="${k}" d="${arc(50,50,46,a(x,min,max),a(y,min,max))}"></path>`).join('')
+  : bad < warn
   ? `<path class="zone" d="${arc(50,50,46,135,a(bad,min,max))}"></path><path class="zw" d="${arc(50,50,46,a(bad,min,max),a(warn,min,max))}"></path>`
   : `<path class="zw" d="${arc(50,50,46,a(warn,min,max),a(bad,min,max))}"></path><path class="zone" d="${arc(50,50,46,a(bad,min,max),405)}"></path>`;
-const level = (v,warn,bad)=> !Number.isFinite(v) ? '' : bad < warn ? (v<=bad?' bad':v<=warn?' warn':'') : (v>=bad?' bad':v>=warn?' warn':'');
+const level = (v,warn,bad,c)=> !Number.isFinite(v) ? '' : c!==undefined ? level(Math.abs(v-c),warn,bad) : bad < warn ? (v<=bad?' bad':v<=warn?' warn':'') : (v>=bad?' bad':v>=warn?' warn':'');
 GAUGES.forEach(([i,l,u],k)=>{ $('g'+k).innerHTML = `
   <svg viewBox="0 0 100 88" aria-hidden="true"><path class="track" d="${arc(50,50,40,135,405)}"></path>${zone(GAUGES[k])}<path class="fill" d=""></path>
   <text class="v" x="50" y="56" text-anchor="middle">–</text><text class="u" x="50" y="69" text-anchor="middle">${u}</text></svg>
@@ -454,11 +475,12 @@ const gaugeEls = GAUGES.map((_,k)=>{ const g=$('g'+k); return {g, fill:g.querySe
 let sweepStart = matchMedia('(prefers-reduced-motion: reduce)').matches ? -1e9 : performance.now();
 function setGauges(r){
   const s = (performance.now()-sweepStart)/1800; // 0..1 over 1.8 s
-  GAUGES.forEach(([i,,,min,max,warn,bad],k)=>{
+  GAUGES.forEach(([i,,,min,max,warn,bad,c,dec=0],k)=>{
     const v = s<1 ? min+(max-min)*Math.sin(Math.PI*s) : r[i], e=gaugeEls[k], f=frac(v,min,max);
-    e.fill.setAttribute('d', f>0.005 ? arc(50,50,40,135,135+270*f) : '');
-    e.v.textContent = Number.isFinite(v) ? Math.round(v) : '–';
-    e.g.className = 'gauge' + level(v,warn,bad);
+    const f0 = c!==undefined ? frac(c,min,max) : 0; // two-sided gauges fill out from their center
+    e.fill.setAttribute('d', Number.isFinite(v) && Math.abs(f-f0)>0.005 ? arc(50,50,40,135+270*Math.min(f,f0),135+270*Math.max(f,f0)) : '');
+    e.v.textContent = Number.isFinite(v) ? (c===0 && v>0 ? '+' : '') + v.toFixed(dec) : '–';
+    e.g.className = 'gauge' + level(v,warn,bad,c);
   });
 }
 
@@ -574,7 +596,7 @@ function parse(txt, header){
   const bytes = body.map(h=>parseInt(h,16)); return bytes.some(Number.isNaN) ? null : bytes;
 }
 // Mode 01 reply holding one or more PIDs, e.g. "410C1AF80D32" -> {0C:[0x1A,0xF8], 0D:[0x32]}.
-const LEN01 = {'0C':2,'0D':1,'11':1,'04':1,'05':1,'2F':1};
+const LEN01 = {'0C':2,'0D':1,'11':1,'04':1,'05':1,'2F':1,'42':2,'0F':1,'10':2,'07':1,'09':1,'0E':1};
 function parse01(txt){
   const hex = txt.replace(/SEARCHING\.\.\.|\s/g,'').toUpperCase(), out = {};
   let j = hex.indexOf('41'); if (j<0) return out; j += 2;
@@ -588,10 +610,13 @@ function parse01(txt){
   return out;
 }
 console.assert(parse01('410C1AF80D32')['0D'][0]===0x32 && parse01('410C1AF8')['0C'][1]===0xF8, 'parse01');
+console.assert(parse01('4142371F2F80')['42'][1]===0x1F && parse01('41078F09800E8C')['0E'][0]===0x8C, 'parse01 slow groups');
 let countDigit = false, scanBusy = false, loopParked = true;
 const MODE01 = { // pid: [row index, decode]
   '0C':[1, b=>(b[0]*256+b[1])/4], '0D':[2, b=>b[0]], '11':[3, b=>b[0]*100/255],
   '04':[4, b=>b[0]*100/255], '05':[5, b=>b[0]-40], '2F':[14, b=>b[0]*100/255],
+  '42':[15, b=>(b[0]*256+b[1])/1000], '0F':[16, b=>b[0]-40], '10':[17, b=>(b[0]*256+b[1])/100],
+  '07':[18, b=>(b[0]-128)*100/128], '09':[19, b=>(b[0]-128)*100/128], '0E':[20, b=>b[0]/2-64],
 };
 // Ford trans fluid temp (mode 22 DID 1E1C). shortcut: formula from community PID lists, unverified on your PCM — compare with FORScan TFT once.
 const TFT = ['221E1C', '621E1C', b=>((b[0]<<24>>16)|b[1])/16];
@@ -653,8 +678,9 @@ async function startLive(){
   $('gl4').textContent = 'Throttle';
   const step = makeTracker(gearFromRpm, 3, false);
   const t0 = performance.now(); let n=0, tftOk=true, okCount=0, lastRate=performance.now();
-  const row = [0, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN, NaN];
-  const slow = ['11','04','05','TFT','2F'];
+  const row = [0, ...Array(20).fill(NaN)];
+  // Slower values, asked for in groups that still fit one CAN frame (reply of 7 bytes or less).
+  const SLOW = [['11','10'],['04','05','0F'],['42','2F'],['07','09','0E'],['TFT']];
   const take = (pid, b) => { const [i, dec] = MODE01[pid], v = dec(b); okCount++;
     // Fuel sender sloshes on every bump and turn: average over ~30 s like the factory gauge does.
     row[i] = pid==='2F' && Number.isFinite(row[i]) ? row[i] + (v-row[i])*0.03 : v; };
@@ -668,7 +694,11 @@ async function startLive(){
       if (got['0C']) take('0C', got['0C']);
       if (got['0D']) take('0D', got['0D']); else if (got['0C']) multi = false; // adapter can't do two at once
     } else pids.push('0C','0D');
-    if (n++ % 2 === 0) pids.push(slow[(n>>1) % slow.length]); // slower values every other cycle
+    if (n++ % 2 === 0){ // slower values every other cycle
+      const g = SLOW[(n>>1) % SLOW.length];
+      if (multi && g.length>1){ const got = parse01(await send('01'+g.join('')+(countDigit?'1':''))); for (const p of g) if (got[p]) take(p, got[p]); }
+      else pids.push(...g);
+    }
     for (const pid of pids){
       if (pid==='TFT'){
         if (!tftOk) continue;
