@@ -62,5 +62,5 @@ Module request 0x760 / reply 0x768. From `logs/scan_ABS_202611272204.csv` lined 
 | 2B0D | 2, unsigned | Brake line pressure, ≈ 35 kPa per count (235 ≈ 8,230 kPa) | strong: peak matches FORScan's 8,232 kPa |
 | 2B0C | 2, signed | Lateral acceleration, 0.01 g per count (−6 = −0.06 g parked) | strong: matches FORScan LAT_ACCL at rest |
 | 2800 | 2, signed | Longitudinal acceleration, 0.01 g per count | likely |
-| 2825 | 2, signed | Steering angle (scale and zero still to confirm) | likely: moved only with the wheel |
+| 2825 | 2, signed | Slow drift (−680 → −757), not steering: did not follow full lock in `scan_ABS_202611272210.csv` | ruled out as steering |
 | 2862, 2B12, 2B0B, 2B2C | | Noisy or bit-field values (vertical accel / status) | unknown |
