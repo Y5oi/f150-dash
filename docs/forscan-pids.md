@@ -52,3 +52,15 @@ LMP_HI_BM, LMP_MIL, LMP_TPMS_A, LMP_PRK_BRK, ENG_TIME_T / ENGIDL_TIM (engine and
 
 ## RCM – airbags
 Seatbelt status and airbag circuits only: nothing for the dash.
+
+## ABS codes found by the dash Scanner (second network, cable switch on MS)
+Module request 0x760 / reply 0x768. From `logs/scan_ABS_202611272204.csv` lined up with `logs/ABS_log.csv`.
+
+| DID | Bytes | Meaning | Confidence |
+|---|---|---|---|
+| 2B00 | 4, byte 0 bit 7 | Brake pedal on (BOO_ABS) | confirmed: on exactly during both brake presses |
+| 2B0D | 2, unsigned | Brake line pressure, ≈ 35 kPa per count (235 ≈ 8,230 kPa) | strong: peak matches FORScan's 8,232 kPa |
+| 2B0C | 2, signed | Lateral acceleration, 0.01 g per count (−6 = −0.06 g parked) | strong: matches FORScan LAT_ACCL at rest |
+| 2800 | 2, signed | Longitudinal acceleration, 0.01 g per count | likely |
+| 2825 | 2, signed | Steering angle (scale and zero still to confirm) | likely: moved only with the wheel |
+| 2862, 2B12, 2B0B, 2B2C | | Noisy or bit-field values (vertical accel / status) | unknown |
