@@ -114,13 +114,14 @@ button:focus-visible,select:focus-visible,input:focus-visible,.pages:focus-visib
 .scan{grid-template-rows:auto auto auto minmax(0,1fr) auto;align-content:stretch;justify-items:stretch;text-align:left}
 .scan .controls select,.scan .controls input{flex:1 1 160px}
 .scanlist{overflow:auto;min-height:0;font-size:.74rem;font-variant-numeric:tabular-nums;border-top:1px solid var(--line)}
-.scanrow{display:grid;grid-template-columns:4.5em 4em minmax(0,1fr) auto;gap:8px;padding:3px 4px;border-bottom:1px solid var(--line)}
+.scanrow{display:grid;grid-template-columns:4.5em 4em minmax(0,1fr) auto;align-items:center;gap:8px;padding:3px 4px;border-bottom:1px solid var(--line)}
 .scanrow.changed{background:var(--row)} .scanrow.hot{outline:2px solid var(--warn);outline-offset:-2px}
 .scanrow .hx{overflow-wrap:anywhere}
 #scanText{width:100%;min-height:90px;font:inherit;font-size:.7rem;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px}
 .ctl{grid-template-rows:auto minmax(0,1fr) auto;align-content:stretch;justify-items:stretch;text-align:left}
 .ctlhead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
-.ctlgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;align-content:center;min-height:0}
+.ctlbody{display:grid;gap:8px;align-content:start;overflow:auto;min-height:0}
+.ctlgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
 .ctlbtn{display:grid;gap:4px;place-items:center;padding:14px 8px;border-radius:14px;font-family:var(--display);font-size:1rem;font-weight:700;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .ctlbtn small{font-family:var(--mono);font-weight:400;font-size:.66rem;color:var(--dim)}
 .ctlbtn.on{background:var(--accent);border-color:var(--accent);color:var(--panel)} .ctlbtn.on small{color:var(--panel)}
@@ -310,8 +311,13 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--needle)}
           <div><div class="lbl">Truck controls · parked only</div><div id="armState" class="note">Locked. Connect live and stop the truck.</div></div>
           <button id="armBtn" type="button" disabled>Unlock (parked)</button>
         </div>
-        <div class="ctlgrid" id="ctlGrid"></div>
-        <p class="note">Hold a button to run it; let go to stop. Each one stops by itself after a few seconds, and everything stops and locks the moment the truck moves or the adapter drops. Buttons marked "needs setup" wait for the exact command your truck uses, taken from a FORScan log, so nothing is ever guessed.</p>
+        <div class="ctlbody">
+          <div class="lbl">Effects · tap to start, tap again to stop (30 s max)</div>
+          <div class="ctlgrid" id="fxGrid"></div>
+          <div class="lbl">Single lights · hold to run</div>
+          <div class="ctlgrid" id="ctlGrid"></div>
+        </div>
+        <p class="note"><span id="ctlSetup"></span> Everything turns off and goes back to the truck when you stop, after the time limit, or the moment the truck moves or the adapter drops. <button id="forgetBtn" type="button">Forget captured commands</button></p>
       </div>
     </section>
 
@@ -334,11 +340,12 @@ input[type=range]{flex:1;min-width:140px;accent-color:var(--needle)}
           <input id="scanRange" type="text" placeholder="Ranges like 2800-28FF (blank = quick set)" aria-label="DID ranges to scan">
           <button id="scanBtn" type="button" class="primary">Scan module</button>
           <button id="watchBtn" type="button">Watch for changes</button>
+          <button id="listenBtn" type="button">Listen to FORScan</button>
           <button id="pruneBtn" type="button">Keep only changed</button>
           <button id="copyBtn" type="button">Copy results</button>
           <button id="saveLogBtn" type="button">Save watch log</button>
         </div>
-        <p class="note">Connect first (USB cable: set the switch for the network you pick). 1) Pick a module and tap Scan (2–4 min, parked, engine running). 2) Tap Watch, then do one thing at a time: press the brake, tilt or turn, and see which rows light up. 3) Tap Keep only changed to speed up, then Copy results and paste them to Claude. This only reads values; it never changes anything in the truck.</p>
+        <p class="note">Connect first (USB cable: set the switch for the network you pick). 1) Pick a module and tap Scan (2–4 min, parked, engine running). 2) Tap Watch, then do one thing at a time: press the brake, tilt or turn, and see which rows light up. 3) Tap Keep only changed to speed up, then Copy results and paste them to Claude. This only reads values; it never changes anything in the truck. <b>Capturing light commands:</b> plug this adapter and FORScan's adapter into an OBD splitter, pick BCM, tap Listen, then switch one light Active and Inactive in FORScan's Control window. Pick that light under "Use as…" on the 2F rows.</p>
         <div class="scanlist" id="scanList"><p class="note">No scan yet.</p></div>
         <textarea id="scanText" hidden readonly aria-label="Results to copy"></textarea>
       </div>
@@ -581,7 +588,9 @@ function send(cmd, timeout=2000){
   });
 }
 // Adapter text arrives in chunks; a reply is complete at the '>' prompt.
-function onText(s){ buf += s; const p = buf.indexOf('>'); if (p>=0){ const txt=buf.slice(0,p); buf=buf.slice(p+1); waiter?.(txt); } }
+function onText(s){ buf += s;
+  if (lineMode){ const parts = buf.split(/[\r\n]/); buf = parts.pop(); parts.forEach(l=>{ if (l.trim()) lineMode(l); }); }
+  const p = buf.indexOf('>'); if (p>=0){ const txt=buf.slice(0,p); buf=buf.slice(p+1); waiter?.(txt); } }
 async function initAndStart(){
   status('Setting up adapter…');
   await send('ATZ', 3000);
@@ -898,10 +907,11 @@ $('scanBtn').onclick = async ()=>{
 };
 $('watchBtn').onclick = async ()=>{
   if (watching){ watching = false; return; }
+  if (listening) return status('Stop listening first.');
   const mod = $('scanMod').value, list = Object.values(found).filter(f=>f.mod===mod);
   if (!list.length) return status('Scan this module first.');
   if (!await pauseLive()) return;
-  watching = true; $('watchBtn').textContent = 'Stop watching'; watchLog = []; const w0 = performance.now();
+  watching = true; lastLog = 'watch'; $('watchBtn').textContent = 'Stop watching'; watchLog = []; const w0 = performance.now();
   try {
     if (!await useModule(mod)) return;
     await send('ATST19');
@@ -918,6 +928,13 @@ $('watchBtn').onclick = async ()=>{
 // Every reading taken while watching, with its time, so it can be lined up with a FORScan log of the same actions.
 let watchLog = [];
 $('saveLogBtn').onclick = ()=>{
+  if (lastLog==='listen' && listenLog.length){
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['ms;can_id;message\n' + listenLog.map(r=>r.join(';')).join('\n')], {type:'text/csv'}));
+    a.download = `listen_${$('scanMod').value}_${new Date().toISOString().slice(0,16).replace(/[-:T]/g,'')}.csv`;
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+    return status(`Saved ${listenLog.length} messages to your Downloads folder.`);
+  }
   if (!watchLog.length) return status('Nothing recorded yet: tap Watch for changes first.');
   const csv = 'ms;module;did;bytes\n' + watchLog.map(r=>r.join(';')).join('\n');
   const a = document.createElement('a');
@@ -933,26 +950,66 @@ $('copyBtn').onclick = async ()=>{
   try { await navigator.clipboard.writeText(txt); status('Results copied. Paste them to Claude.'); }
   catch { const ta=$('scanText'); ta.hidden=false; ta.value=txt; ta.focus(); ta.select(); status('Copy the selected text below and paste it to Claude.'); }
 };
-// ---------- Controls: hold-to-run outputs, parked only ----------
-// Each command is filled in only after it's confirmed from a FORScan debug log of the same test on this truck.
-// start/stop are UDS requests sent to the module after an extended diagnostic session (10 03).
-const CONTROLS = [
-  {id:'horn',   label:'Horn',             mod:'BCM', maxMs:3000,  start:null, stop:null},
-  {id:'low',    label:'Headlights',       mod:'BCM', maxMs:10000, start:null, stop:null},
-  {id:'high',   label:'High beams',       mod:'BCM', maxMs:10000, start:null, stop:null},
-  {id:'park',   label:'Parking lights',   mod:'BCM', maxMs:10000, start:null, stop:null},
-  {id:'fanlo',  label:'Cooling fan low',  mod:'PCM', maxMs:30000, start:null, stop:null},
-  {id:'fanhi',  label:'Cooling fan high', mod:'PCM', maxMs:30000, start:null, stop:null},
+// ---------- Controls: lights, horn and fans, parked only ----------
+// Outputs the truck accepted in FORScan's Control window (test of 2026-11-29). Each needs the exact request FORScan
+// sends, captured with the Scanner's Listen mode; until then its button says "needs setup". Nothing is ever guessed.
+const OUTPUTS = [
+  {id:'lowL', label:'Low beam left',   mod:'BCM'}, {id:'lowR', label:'Low beam right',  mod:'BCM'},
+  {id:'hiL',  label:'High beam left',  mod:'BCM'}, {id:'hiR',  label:'High beam right', mod:'BCM'},
+  {id:'park', label:'Amber stripes',   mod:'BCM'}, {id:'rev',  label:'Reverse lights',  mod:'BCM'},
+  {id:'tLF',  label:'Turn front left', mod:'BCM'}, {id:'tRF',  label:'Turn front right',mod:'BCM'},
+  {id:'tLR',  label:'Turn rear left',  mod:'BCM'}, {id:'tRR',  label:'Turn rear right', mod:'BCM'},
+  {id:'horn', label:'Horn', mod:'BCM', maxMs:2000},
+  {id:'fanlo',label:'Cooling fan low', mod:'PCM', maxMs:30000}, {id:'fanhi', label:'Cooling fan high', mod:'PCM', maxMs:30000},
 ];
+const OUT = Object.fromEntries(OUTPUTS.map(o=>[o.id,o]));
+// Confirmed requests per output: on (FORScan "Active"), off (FORScan "Inactive"); release = hand back to the truck.
+const BUILTIN_CMDS = {};
+let CMDS = {};
+const loadCmds = () => { let saved = {}; try { saved = JSON.parse(localStorage.getItem('f150.cmds') || '{}'); } catch {} CMDS = {...saved, ...BUILTIN_CMDS}; };
+const saveCmds = saved => { try { localStorage.setItem('f150.cmds', JSON.stringify(saved)); } catch {} };
+const savedCmds = () => { try { return JSON.parse(localStorage.getItem('f150.cmds') || '{}'); } catch { return {}; } };
+loadCmds();
+const ready = id => !!CMDS[id]?.on;
+const releaseOf = on => on.slice(0,6) + '00'; // 2F DDDD 03 .. -> 2F DDDD 00 (returnControlToECU)
+
+// Effects: each step sets some outputs (1 on, 0 off) and holds for ms. Outputs not listed keep their state.
+const side = (ids, v) => Object.fromEntries(ids.map(i=>[i,v]));
+const LEFT = ['lowL','hiL','tLF','tLR'], RIGHT = ['lowR','hiR','tRF','tRR'], TURNS = ['tLF','tRF','tLR','tRR'];
+const ALL = ['lowL','lowR','hiL','hiR','park','tLF','tRF','tLR','tRR'];
+const EFFECTS = [
+  {id:'wig',   label:'Wig-wag',          steps:[[{lowL:1,lowR:0},350],[{lowL:0,lowR:1},350]]},
+  {id:'wighi', label:'Wig-wag high',     steps:[[{hiL:1,hiR:0},250],[{hiL:0,hiR:1},250]]},
+  {id:'sides', label:'Side to side',     steps:[[{...side(LEFT,1),...side(RIGHT,0)},110],[side(LEFT,0),90],[side(LEFT,1),110],[side(LEFT,0),200],
+                                                 [side(RIGHT,1),110],[side(RIGHT,0),90],[side(RIGHT,1),110],[side(RIGHT,0),200]]},
+  {id:'flash', label:'Flash all',        steps:[[side(ALL,1),400],[side(ALL,0),400]]},
+  {id:'strobe',label:'Turn strobe',      steps:[[side(TURNS,1),70],[side(TURNS,0),70],[side(TURNS,1),70],[side(TURNS,0),350]]},
+  {id:'chase', label:'Chase around',     steps:[[{tLF:1,tLR:0},220],[{tRF:1,tLF:0},220],[{tRR:1,tRF:0},220],[{tLR:1,tRR:0},220]]},
+  {id:'hello', label:'Welcome',  once:true, steps:[[{park:1},500],[{lowL:1},300],[{lowR:1},300],[{hiL:1,hiR:1},250],[{hiL:0,hiR:0},250],
+                                                 [{hiL:1,hiR:1},250],[side(ALL,0),0]]},
+  {id:'chirp', label:'Horn chirp', once:true, steps:[[{horn:1},120],[{horn:0},160],[{horn:1},120],[{horn:0},0]]},
+];
+const EFFECT_MAX_MS = 30000;
+
 let armed = false, zeroSince = 0, running = null;
-$('ctlGrid').innerHTML = CONTROLS.map(c=>`<button type="button" class="ctlbtn" id="c_${c.id}" disabled>${c.label}<small>${c.start?'hold to run':'needs setup'}</small></button>`).join('');
+const needIds = steps => [...new Set(steps.flatMap(([s])=>Object.keys(s)))];
+function drawControls(){
+  const tile = (id, label, ids, hint) => { const miss = ids.filter(i=>!ready(i));
+    return `<button type="button" class="ctlbtn" id="${id}" disabled>${label}<small>${miss.length ? 'needs setup' : hint}</small></button>`; };
+  $('fxGrid').innerHTML = EFFECTS.map(e=>tile('e_'+e.id, e.label, needIds(e.steps), e.once ? 'tap to run' : 'tap on / off')).join('');
+  $('ctlGrid').innerHTML = OUTPUTS.map(o=>tile('c_'+o.id, o.label, [o.id], 'hold to run')).join('');
+  const n = OUTPUTS.filter(o=>ready(o.id)).length;
+  $('ctlSetup').textContent = n ? `${n} of ${OUTPUTS.length} outputs set up.` : 'No outputs set up yet: capture them on the Scanner page with Listen.';
+  wireControls(); setArmed(armed);
+}
 const parkedNow = () => mode==='live' && link && liveRow && liveRow[2]===0 && zeroSince && performance.now()-zeroSince > 3000;
 function setArmed(on, why){
   armed = on; $('armBtn').classList.toggle('armed', on); $('armBtn').textContent = on ? 'Lock' : 'Unlock (parked)';
-  CONTROLS.forEach(c=>{ $('c_'+c.id).disabled = !on || !c.start; });
+  OUTPUTS.forEach(o=>{ $('c_'+o.id).disabled = !on || !ready(o.id); });
+  EFFECTS.forEach(e=>{ $('e_'+e.id).disabled = !on || !needIds(e.steps).every(ready); });
   if (why) $('armState').textContent = why;
 }
-// Watch the interlock every 250 ms: speed must read exactly 0 for 3 s; any movement or disconnect locks everything.
+// Interlock every 250 ms: speed must read exactly 0 for 3 s; any movement or disconnect locks everything.
 setInterval(()=>{
   const v = mode==='live' && liveRow ? liveRow[2] : NaN;
   if (v===0){ if (!zeroSince) zeroSince = performance.now(); } else zeroSince = 0;
@@ -960,47 +1017,144 @@ setInterval(()=>{
   if (armed && !parkedNow() && !running) setArmed(false, 'Locked: truck moved or adapter disconnected.');
   if (!armed) $('armState').textContent = mode!=='live' ? 'Locked. Connect live and stop the truck.' : parkedNow() ? 'Stopped. Tap Unlock to use the controls.' : 'Locked while moving. Stop and wait 3 seconds.';
 }, 250);
-$('armBtn').onclick = ()=> armed ? setArmed(false, 'Locked.') : parkedNow() && setArmed(true, 'Unlocked. Hold a button to run it. Locks again if the truck moves.');
+$('armBtn').onclick = ()=> armed ? setArmed(false, 'Locked.') : parkedNow() && setArmed(true, 'Unlocked. Locks again if the truck moves.');
 
-async function runControl(c, btn){
-  if (running || !armed || !c.start) return;
+const sleep = ms => new Promise(r=>setTimeout(r, ms));
+const clean = t => t.replace(/\s|SEARCHING\.\.\./g,'');
+// Runs steps on the truck while keepGoing() is true. Always ends by turning everything it touched off and
+// closing the test session (10 01), which also hands every output back to the truck.
+async function runSteps(label, steps, {loop, maxMs, keepGoing, btn}){
+  if (running || !armed) return;
+  const ids = needIds(steps); if (!ids.every(ready)) return;
+  const mods = [...new Set(ids.map(i=>OUT[i].mod))];
   if (!await pauseLive()) return;
-  running = c; btn.classList.add('on'); let stopWhy = 'Released.';
-  const [txh, rxh] = MODULES[c.mod], t0 = performance.now();
-  const toModule = async ()=>{ await send('ATSH'+txh); await send('ATCRA'+rxh); };
+  running = label; btn.classList.add('on'); let why = 'Stopped.', cur = null; const state = {};
+  const to = async mod => { if (cur===mod) return; const [t,r] = MODULES[mod]; await send('ATSH'+t); await send('ATCRA'+r); cur = mod; };
+  const t0 = performance.now(); let lastKeep = t0, lastSpeed = t0;
   try {
-    await toModule();
-    if (/^7F/.test((await send('1003')).replace(/\s/g,''))) throw new Error(`${c.mod} refused the test session`);
-    const r = (await send(c.start)).replace(/\s/g,'');
-    if (/^7F/.test(r) || /NO DATA|\?/.test(r)) throw new Error(`${c.mod} refused the command (${r})`);
-    let lastKeep = performance.now(), lastSpeed = 0;
-    while (running===c && btn.dataset.held==='1'){
-      const now = performance.now();
-      if (now - t0 > c.maxMs){ stopWhy = 'Stopped after the time limit.'; break; }
-      if (now - lastKeep > 1500){ await send('3E00'); lastKeep = now; } // keep the test session alive
-      if (now - lastSpeed > 500){ // re-check speed from the PCM while running
-        await send('ATSH7E0'); await send('ATAR'); const s = parse01(await send('010D'+(countDigit?'1':'')))['0D'];
-        await toModule(); lastSpeed = now;
-        if (!s || s[0] !== 0){ stopWhy = 'Stopped: truck moving or speed unreadable.'; setArmed(false); break; }
+    for (const m of mods){ await to(m); if (/^7F/.test(clean(await send('1003')))) throw new Error(`${m} refused the test session`); }
+    let i = 0;
+    outer: while (keepGoing()){
+      const [set, ms] = steps[i % steps.length], tStep = performance.now();
+      for (const [id, v] of Object.entries(set)){
+        if (state[id] === v) continue;
+        await to(OUT[id].mod);
+        const r = clean(await send(v ? CMDS[id].on : (CMDS[id].off || releaseOf(CMDS[id].on))));
+        if (/^7F|NODATA|\?|ERROR/.test(r)) throw new Error(`${OUT[id].label} refused (${r || 'no answer'})`);
+        state[id] = v;
       }
-      await new Promise(r=>setTimeout(r,60));
+      do {
+        const now = performance.now();
+        if (now - t0 > maxMs){ why = 'Stopped after the time limit.'; break outer; }
+        if (now - lastKeep > 1500){ for (const m of mods){ await to(m); await send('3E00'); } lastKeep = now; } // keep sessions open
+        if (now - lastSpeed > 700){ // re-check speed from the PCM while running
+          await send('ATSH7E0'); await send('ATCRA7E8'); cur = 'PCM*';
+          const s = parse01(await send('010D'+(countDigit?'1':'')))['0D']; lastSpeed = now;
+          if (!s || s[0] !== 0){ why = 'Stopped: truck moving or speed unreadable.'; setArmed(false); break outer; }
+        }
+        if (!keepGoing()) break;
+        await sleep(15);
+      } while (performance.now() - tStep < ms);
+      i++; if (!loop && i >= steps.length) break;
     }
-  } catch (e){ stopWhy = 'Stopped: ' + (e?.message || e); }
+  } catch (e){ why = 'Stopped: ' + (e?.message || e); }
   finally {
-    try { await toModule(); if (c.stop) await send(c.stop); await send('1001'); } catch {}
-    btn.classList.remove('on'); running = null; status(`${c.label}: ${stopWhy}`);
+    try {
+      for (const id of Object.keys(state)) if (state[id]){ await to(OUT[id].mod); await send(CMDS[id].off || releaseOf(CMDS[id].on)); }
+      for (const id of Object.keys(state)){ await to(OUT[id].mod); await send(releaseOf(CMDS[id].on)); }
+      for (const m of mods){ await to(m); await send('1001'); }
+    } catch {}
+    btn.classList.remove('on'); running = null; status(`${label}: ${why}`);
     await resumeLive();
   }
 }
-CONTROLS.forEach(c=>{
-  const b = $('c_'+c.id);
-  const down = e => { e.preventDefault(); b.dataset.held='1'; runControl(c, b); };
-  const up = () => { b.dataset.held='0'; };
-  b.addEventListener('pointerdown', down); ['pointerup','pointercancel','pointerleave','blur'].forEach(ev=>b.addEventListener(ev, up));
-  b.addEventListener('keydown', e=>{ if ((e.key===' '||e.key==='Enter') && b.dataset.held!=='1') down(e); });
-  b.addEventListener('keyup', e=>{ if (e.key===' '||e.key==='Enter') up(); });
-});
-document.addEventListener('visibilitychange', ()=>{ if (document.hidden && running) $('c_'+running.id).dataset.held='0'; });
+function wireControls(){
+  OUTPUTS.forEach(o=>{ // single outputs: hold to run
+    const b = $('c_'+o.id);
+    const down = e => { e.preventDefault(); b.dataset.held='1';
+      runSteps(o.label, [[{[o.id]:1}, 1e9]], {loop:true, maxMs:o.maxMs || 10000, keepGoing:()=>b.dataset.held==='1', btn:b}); };
+    const up = () => { b.dataset.held='0'; };
+    b.addEventListener('pointerdown', down); ['pointerup','pointercancel','pointerleave','blur'].forEach(ev=>b.addEventListener(ev, up));
+    b.addEventListener('keydown', e=>{ if ((e.key===' '||e.key==='Enter') && b.dataset.held!=='1') down(e); });
+    b.addEventListener('keyup', e=>{ if (e.key===' '||e.key==='Enter') up(); });
+  });
+  EFFECTS.forEach(fx=>{ // effects: tap to start, tap again to stop
+    const b = $('e_'+fx.id);
+    b.onclick = () => {
+      if (running === fx.label){ b.dataset.go = '0'; return; }
+      b.dataset.go = '1';
+      runSteps(fx.label, fx.steps, {loop:!fx.once, maxMs:EFFECT_MAX_MS, keepGoing:()=>b.dataset.go==='1', btn:b});
+    };
+  });
+}
+document.addEventListener('visibilitychange', ()=>{ if (document.hidden) document.querySelectorAll('.ctlbtn').forEach(b=>{ b.dataset.held='0'; b.dataset.go='0'; }); });
+$('forgetBtn').onclick = ()=>{ saveCmds({}); loadCmds(); drawControls(); status('Forgot the captured commands.'); };
+drawControls();
+
+// ---------- Listen: record what FORScan sends to a module (second adapter on an OBD splitter) ----------
+// The adapter only listens (ELM327 monitor mode is silent on CAN), so it never adds traffic.
+let listening = false, listenLog = [], lineMode = null, lastLog = 'watch';
+const asm = {};
+function isoFeed(id, b){ // ISO-TP: rebuild whole messages from CAN frames
+  const t = b[0] >> 4;
+  if (t === 0) return b.slice(1, 1 + (b[0] & 15));
+  if (t === 1){ asm[id] = {len:((b[0] & 15) << 8) | b[1], data:b.slice(2)}; return null; }
+  if (t === 2 && asm[id]){ asm[id].data.push(...b.slice(1)); if (asm[id].data.length >= asm[id].len){ const d = asm[id].data.slice(0, asm[id].len); delete asm[id]; return d; } }
+  return null; // flow control and stray frames
+}
+const modOfId = id => Object.keys(MODULES).find(m => MODULES[m][0] === id);
+const hx = b => b.map(x=>x.toString(16).toUpperCase().padStart(2,'0')).join('');
+function describe(d){
+  const s = hx(d);
+  if (/^2F....03/.test(s)) return `output ${s.slice(2,6)} → set ${s.slice(8) || '(no value)'}`;
+  if (/^2F....00/.test(s)) return `output ${s.slice(2,6)} → hand back to truck`;
+  if (/^6F/.test(s)) return 'accepted';
+  if (/^7F2F/.test(s)) return 'refused';
+  if (/^1003/.test(s)) return 'test session start'; if (/^1001/.test(s)) return 'test session end';
+  return '';
+}
+function showListen(){
+  const rows = listenLog.slice(-150).reverse(), opts = OUTPUTS.flatMap(o=>[`<option value="${o.id}|on">${o.label}: on</option>`, `<option value="${o.id}|off">${o.label}: off</option>`]).join('');
+  $('scanList').innerHTML = rows.length ? rows.map(([ms, id, s], k)=>{
+    const settable = !!modOfId(id) && /^2F....03/.test(s) && s.length <= 14; // single-frame requests only
+    return `<div class="scanrow${/^2F/.test(s)?' changed':''}"><span>${(ms/1000).toFixed(1)}s</span><span>${id}</span><span class="hx">${s.match(/../g).join(' ')} ${describe(s.match(/../g).map(h=>parseInt(h,16)))}</span>`+
+      (settable ? `<select data-k="${listenLog.length-1-k}" aria-label="Use this command for"><option value="">Use as…</option>${opts}</select>` : '<span></span>') + '</div>';
+  }).join('') : '<p class="note">Listening… switch something in FORScan\'s Control window.</p>';
+  $('scanList').querySelectorAll('select[data-k]').forEach(sel=> sel.onchange = ()=>{
+    const [, id, s] = listenLog[+sel.dataset.k], [out, which] = sel.value.split('|'); if (!out) return;
+    if (OUT[out].mod !== modOfId(id)) { sel.value=''; return status(`That command went to ${modOfId(id)}, but ${OUT[out].label} lives in ${OUT[out].mod}.`); }
+    const saved = savedCmds(); saved[out] = {...saved[out], [which]: s};
+    if (which==='off' && !saved[out].on){ sel.value=''; return status('Set the "on" command first.'); }
+    if (saved[out].on && saved[out].off && saved[out].on.slice(2,6) !== saved[out].off.slice(2,6)){ sel.value=''; return status('On and off must be for the same output number.'); }
+    saveCmds(saved); loadCmds(); drawControls(); status(`${OUT[out].label}: ${which} command saved (${s}).`);
+  });
+}
+$('listenBtn').onclick = async ()=>{
+  if (listening){ listening = false; return; }
+  if (watching) return status('Stop watching first.');
+  if (!await pauseLive()) return;
+  const mod = $('scanMod').value, [txh] = MODULES[mod];
+  listening = true; lastLog = 'listen'; listenLog = []; $('listenBtn').textContent = 'Stop listening';
+  const w0 = performance.now(); let full = 0;
+  try {
+    for (const c of ['ATH1','ATS1','ATCAF0','ATSP6','ATCF'+txh.slice(0,2)+'0','ATCM7F0']) await send(c); // hear e.g. 720–72F
+    lineMode = line => {
+      if (/BUFFER FULL/.test(line)){ full++; return; }
+      const t = line.trim().split(/\s+/); if (!/^[0-9A-F]{3}$/.test(t[0])) return;
+      const b = t.slice(1).map(h=>parseInt(h,16)); if (!b.length || b.some(Number.isNaN)) return;
+      const d = isoFeed(t[0], b); if (!d || !d.length) return;
+      const s = hx(d); if (/^(3E|7E)/.test(s)) return; // skip "tester present" chatter
+      listenLog.push([Math.round(performance.now()-w0), t[0], s]);
+    };
+    link.write(enc.encode('ATMA\r')).catch(()=>{});
+    while (listening && link?.connected()){ await sleep(300); showListen(); status(`Listening to ${mod} · ${listenLog.length} messages${full?` · adapter overflowed ${full}×`:''}`); }
+  } finally {
+    listening = false; $('listenBtn').textContent = 'Listen to FORScan';
+    await send('', 1500); lineMode = null; // any key stops monitor mode
+    for (const c of ['ATCRA','ATH0','ATS0','ATCAF1']) await send(c);
+    await resumeLive(); showListen();
+  }
+};
 $('usb').onclick = connectUsb;
 if (!navigator.serial) $('usb').hidden = true; // iPhone / Bluefy: USB cables can't be used
 $('connect').onclick = connect;
