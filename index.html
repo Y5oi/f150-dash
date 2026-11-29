@@ -982,6 +982,9 @@ const EFFECTS = [
   {id:'wighi', label:'Wig-wag high',     steps:[[{hiL:1,hiR:0},250],[{hiL:0,hiR:1},250]]},
   {id:'sides', label:'Side to side',     steps:[[{...side(LEFT,1),...side(RIGHT,0)},110],[side(LEFT,0),90],[side(LEFT,1),110],[side(LEFT,0),200],
                                                  [side(RIGHT,1),110],[side(RIGHT,0),90],[side(RIGHT,1),110],[side(RIGHT,0),200]]},
+  {id:'police',label:'Police cross',     steps:(()=>{ const A=['lowL','hiL','tLF','tRR'], B=['lowR','hiR','tRF','tLR'], st=[];
+                                                 for (const [on,off] of [[A,B],[B,A]]) for (let k=0;k<3;k++) st.push([{...side(on,1),...side(off,0)},60],[side(on,0),50]);
+                                                 return st; })()},
   {id:'flash', label:'Flash all',        steps:[[side(ALL,1),400],[side(ALL,0),400]]},
   {id:'strobe',label:'Turn strobe',      steps:[[side(TURNS,1),70],[side(TURNS,0),70],[side(TURNS,1),70],[side(TURNS,0),350]]},
   {id:'chase', label:'Chase around',     steps:[[{tLF:1,tLR:0},220],[{tRF:1,tLF:0},220],[{tRR:1,tRF:0},220],[{tLR:1,tRR:0},220]]},
