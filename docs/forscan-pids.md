@@ -64,3 +64,22 @@ Module request 0x760 / reply 0x768. From `logs/scan_ABS_202611272204.csv` lined 
 | 2800 | 2, signed | Longitudinal acceleration, 0.01 g per count | likely |
 | 2825 | 2, signed | Slow drift (−680 → −757), not steering: did not follow full lock in `scan_ABS_202611272210.csv` | ruled out as steering |
 | 2862, 2B12, 2B0B, 2B2C | | Noisy or bit-field values (vertical accel / status) | unknown |
+
+## BdyCM output control test (vLinker FS USB, 2026-11-29, parked, ignition on)
+FORScan Live data → BdyCM → Type Control → Control window. Closing the window hands control back to the module.
+
+| Control | Result on this truck |
+|---|---|
+| LOW_BEAM_LT / LOW_BEAM_RT (Active) | works, each side on its own |
+| HI_BEAM_LT (Active) | works, left only (right assumed same) |
+| PARK_LAMPS_F | works: amber stripe in both headlamps |
+| POS_LAMP_LF | no visible light |
+| FOG_LAMP_LF/RF | truck has no fog lamps |
+| RVRS_LMPS | works, both reverse lamps |
+| STOP_LMP_CHM | no response |
+| STOP_LMP_LT | no response |
+| TRN_LMP_LR, TRN_LMP_LF, TRN_LMP_RF | work, each corner on its own (RR assumed same) |
+| HORN_RELAY (HONK then OFF) | works |
+| Not tested | PARK_LAMPS_R, STOP_LMP_RT, TRN_LMP_RR, HI_BEAM_RT |
+
+Raw UDS commands still to be captured before the dash can send them.
