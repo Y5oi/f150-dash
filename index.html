@@ -590,7 +590,7 @@ function send(cmd, timeout=2000){
 // Adapter text arrives in chunks; a reply is complete at the '>' prompt.
 function onText(s){ buf += s;
   if (lineMode){ const parts = buf.split(/[\r\n]/); buf = parts.pop(); parts.forEach(l=>{ if (l.trim()) lineMode(l); }); }
-  const p = buf.indexOf('>'); if (p>=0){ const txt=buf.slice(0,p); buf=buf.slice(p+1); waiter?.(txt); } }
+  const p = buf.indexOf('>'); if (p>=0){ const txt=buf.slice(0,p); buf=buf.slice(p+1); if (waiter) waiter(txt); else if (lineMode) monitorEnded = true; } }
 async function initAndStart(){
   status('Setting up adapter…');
   await send('ATZ', 3000);
@@ -929,11 +929,7 @@ $('watchBtn').onclick = async ()=>{
 let watchLog = [];
 $('saveLogBtn').onclick = ()=>{
   if (lastLog==='listen' && listenLog.length){
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['ms;can_id;message\n' + listenLog.map(r=>r.join(';')).join('\n')], {type:'text/csv'}));
-    a.download = `listen_${$('scanMod').value}_${new Date().toISOString().slice(0,16).replace(/[-:T]/g,'')}.csv`;
-    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
-    return status(`Saved ${listenLog.length} messages to your Downloads folder.`);
+    return shareText(listenText(), `listen_${$('scanMod').value}_${new Date().toISOString().slice(0,16).replace(/[-:T]/g,'')}.csv`);
   }
   if (!watchLog.length) return status('Nothing recorded yet: tap Watch for changes first.');
   const csv = 'ms;module;did;bytes\n' + watchLog.map(r=>r.join(';')).join('\n');
@@ -945,7 +941,15 @@ $('saveLogBtn').onclick = ()=>{
 };
 $('pruneBtn').onclick = ()=>{ const mod=$('scanMod').value; for (const [key,f] of Object.entries(found)) if (f.mod===mod && !f.changes) delete found[key]; showFound(); status('Kept only values that changed. Watch again to narrow down.'); };
 $('scanMod').onchange = showFound;
+const listenText = () => 'ms;can_id;message\n' + listenLog.map(r=>r.join(';')).join('\n');
+// iPhone browsers often ignore downloads: offer the share sheet, then the clipboard, then a box to copy from.
+async function shareText(txt, name){
+  try { const f = new File([txt], name, {type:'text/plain'}); if (navigator.canShare?.({files:[f]})){ await navigator.share({files:[f]}); return status('Shared.'); } } catch (e){ if (e?.name==='AbortError') return; }
+  try { await navigator.clipboard.writeText(txt); return status('Copied. Paste it to Claude.'); }
+  catch { const ta=$('scanText'); ta.hidden=false; ta.value=txt; ta.focus(); ta.select(); status('Copy the selected text below and paste it to Claude.'); }
+}
 $('copyBtn').onclick = async ()=>{
+  if (lastLog==='listen' && listenLog.length) return shareText(listenText(), 'listen.txt');
   const txt = 'F-150 scan\n' + Object.values(found).map(f=>`${f.mod} ${hex4(f.did)} changed=${f.changes} now=${f.bytes.map(x=>x.toString(16).padStart(2,'0')).join(' ')} first=${f.base.split(',').map(x=>(+x).toString(16).padStart(2,'0')).join(' ')}`).join('\n');
   try { await navigator.clipboard.writeText(txt); status('Results copied. Paste them to Claude.'); }
   catch { const ta=$('scanText'); ta.hidden=false; ta.value=txt; ta.focus(); ta.select(); status('Copy the selected text below and paste it to Claude.'); }
@@ -1096,7 +1100,7 @@ drawControls();
 
 // ---------- Listen: record what FORScan sends to a module (second adapter on an OBD splitter) ----------
 // The adapter only listens (ELM327 monitor mode is silent on CAN), so it never adds traffic.
-let listening = false, listenLog = [], lineMode = null, lastLog = 'watch';
+let listening = false, listenLog = [], lineMode = null, lastLog = 'watch', monitorEnded = false;
 const asm = {};
 function isoFeed(id, b){ // ISO-TP: rebuild whole messages from CAN frames
   const t = b[0] >> 4;
@@ -1138,23 +1142,30 @@ $('listenBtn').onclick = async ()=>{
   if (!await pauseLive()) return;
   const mod = $('scanMod').value, [txh] = MODULES[mod];
   listening = true; lastLog = 'listen'; listenLog = []; $('listenBtn').textContent = 'Stop listening';
-  const w0 = performance.now(); let full = 0;
+  const w0 = performance.now(); let full = 0, restarts = 0, ticks = 0;
   try {
-    for (const c of ['ATH1','ATS1','ATCAF0','ATSP6','ATCF'+txh.slice(0,2)+'0','ATCM7F0']) await send(c); // hear e.g. 720–72F
+    // Requests to this module only, no spaces: the least the adapter has to send. Cheap clones still overflow and
+    // quit monitor mode now and then ("BUFFER FULL"), so restart it at once whenever it drops back to the prompt.
+    for (const c of ['ATH1','ATS0','ATCAF0','ATSP6','ATCF'+txh,'ATCM7FF']) await send(c);
     lineMode = line => {
-      if (/BUFFER FULL/.test(line)){ full++; return; }
-      const t = line.trim().split(/\s+/); if (!/^[0-9A-F]{3}$/.test(t[0])) return;
-      const b = t.slice(1).map(h=>parseInt(h,16)); if (!b.length || b.some(Number.isNaN)) return;
-      const d = isoFeed(t[0], b); if (!d || !d.length) return;
-      const s = hx(d); if (/^(3E|7E)/.test(s)) return; // skip "tester present" chatter
-      listenLog.push([Math.round(performance.now()-w0), t[0], s]);
+      if (/BUFFER FULL|STOPPED/.test(line)){ full++; return; }
+      const h = line.replace(/\s/g,''); if (!/^[0-9A-F]{5,19}$/.test(h)) return;
+      const id = h.slice(0,3), b = h.slice(3).match(/../g).map(x=>parseInt(x,16));
+      const d = isoFeed(id, b); if (!d || !d.length) return;
+      const m = hx(d); if (/^(3E|22)/.test(m)) return; // skip "tester present" and FORScan's own value reads
+      listenLog.push([Math.round(performance.now()-w0), id, m]);
     };
-    link.write(enc.encode('ATMA\r')).catch(()=>{});
-    while (listening && link?.connected()){ await sleep(300); showListen(); status(`Listening to ${mod} · ${listenLog.length} messages${full?` · adapter overflowed ${full}×`:''}`); }
+    monitorEnded = false; link.write(enc.encode('ATMA\r')).catch(()=>{});
+    while (listening && link?.connected()){
+      await sleep(100);
+      if (monitorEnded){ monitorEnded = false; restarts++; link.write(enc.encode('ATMA\r')).catch(()=>{}); }
+      if (++ticks % 3 === 0){ showListen(); status(`Listening to ${mod} · ${listenLog.length} commands${restarts?` · restarted ${restarts}×`:''}`); }
+    }
   } finally {
     listening = false; $('listenBtn').textContent = 'Listen to FORScan';
     await send('', 1500); lineMode = null; // any key stops monitor mode
-    for (const c of ['ATCRA','ATH0','ATS0','ATCAF1']) await send(c);
+    // Warm restart clears the listen filters whatever state the adapter was left in, then redo the dash's setup.
+    await send('ATWS', 3000); for (const c of ['ATE0','ATL0','ATS0','ATH0','ATAT2']) await send(c);
     await resumeLive(); showListen();
   }
 };
