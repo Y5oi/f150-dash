@@ -1146,13 +1146,13 @@ $('listenBtn').onclick = async ()=>{
   try {
     // Requests to this module only, no spaces: the least the adapter has to send. Cheap clones still overflow and
     // quit monitor mode now and then ("BUFFER FULL"), so restart it at once whenever it drops back to the prompt.
-    for (const c of ['ATH1','ATS0','ATCAF0','ATSP6','ATCF'+txh,'ATCM7FF']) await send(c);
+    for (const c of ['ATH1','ATS0','ATCAF0','ATSP6','ATCF'+txh.slice(0,2)+'0','ATCM7F0']) await send(c); // both directions, e.g. 720–72F: requests AND the module's seed replies
     lineMode = line => {
       if (/BUFFER FULL|STOPPED/.test(line)){ full++; return; }
       const h = line.replace(/\s/g,''); if (!/^[0-9A-F]{5,19}$/.test(h)) return;
       const id = h.slice(0,3), b = h.slice(3).match(/../g).map(x=>parseInt(x,16));
       const d = isoFeed(id, b); if (!d || !d.length) return;
-      const m = hx(d); if (/^(3E|22)/.test(m)) return; // skip "tester present" and FORScan's own value reads
+      const m = hx(d); if (/^(3E|7E|22|62)/.test(m)) return; // skip tester-present and value reads/replies; keep 67 seeds, 2704 keys, 2F
       listenLog.push([Math.round(performance.now()-w0), id, m]);
     };
     monitorEnded = false; link.write(enc.encode('ATMA\r')).catch(()=>{});
